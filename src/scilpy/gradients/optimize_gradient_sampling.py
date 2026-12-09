@@ -5,6 +5,8 @@ import logging
 import numpy as np
 from scipy.spatial.distance import cdist, pdist, squareform
 
+from scilpy.gradients.gen_gradient_sampling import _compute_weights
+
 
 def swap_sampling_eddy(bvecs, shell_idx):
     """
@@ -84,6 +86,89 @@ def swap_sampling_eddy(bvecs, shell_idx):
         new_bvecs[this_shell_idx] = shell_pts
 
     return new_bvecs, shell_idx
+
+
+def order_incremental(bvecs, shell_idx):
+    """
+    Reorder a (multi-shell) gradient sampling so that it is incremental: any
+    truncation of the scheme (e.g. an aborted scan) keeps a reasonably uniform
+    angular coverage, both within each shell and globally.
+
+    Greedy approach, in the same spirit as the incremental schemes of
+    Caruyer's q-space sampling web application. At each step k:
+        1) Choose the shell that is the most "behind" its target proportion,
+           so that after k samples, shell s holds about k * N_s / N samples.
+        2) Among the remaining points of this shell, pick the one with the
+           lowest electrostatic repulsion energy (antipodally symmetric, as
+           in [1]) with respect to the points already selected, using the
+           same intra- and inter-shell weights as the generation step.
+
+    The set of b-vectors is unchanged; only their order is.
+
+    Parameters
+    ----------
+    bvecs: numpy.array of shape (N, 3)
+        bvecs normalized to 1. Must not contain b0s.
+    shell_idx: numpy.array of shape (N,)
+        Shell index for bvecs (0 to nb_shells - 1).
+
+    Returns
+    -------
+    new_bvecs: numpy.array
+        Reordered bvecs.
+    new_shell_idx: numpy.array
+        Reordered shell index.
+    """
+    if np.any(shell_idx < 0):
+        raise ValueError("Incremental ordering must be applied before adding "
+                         "b0s.")
+
+    nb_points_total = len(shell_idx)
+    nb_points_per_shell = _compute_nb_points_per_shell_from_idx(shell_idx)
+    nb_shells = len(nb_points_per_shell)
+
+    # Same coupling as in generate_gradient_sampling: each shell alone, plus
+    # all shells together.
+    shell_groups = tuple([i] for i in range(nb_shells))
+    shell_groups += (list(range(nb_shells)),)
+    weights = _compute_weights(nb_shells, nb_points_per_shell, shell_groups,
+                               [1.0] * len(shell_groups))
+
+    # Pairwise antipodally-symmetric repulsion, weighted per pair of shells.
+    epsilon = 1e-9
+    dist_minus = squareform(pdist(bvecs, 'sqeuclidean'))
+    dist_plus = cdist(bvecs, -bvecs, 'sqeuclidean')
+    pair_energy = 1.0 / (dist_minus + epsilon) + 1.0 / (dist_plus + epsilon)
+    pair_energy *= weights[shell_idx][:, shell_idx]
+
+    order = []
+    remaining = np.ones(nb_points_total, dtype=bool)
+    energy = np.zeros(nb_points_total)  # Energy w.r.t. the selected points.
+    nb_selected_per_shell = np.zeros(nb_shells)
+    nb_points_per_shell = np.asarray(nb_points_per_shell, dtype=float)
+
+    for k in range(nb_points_total):
+        # 1) Shell with the largest deficit w.r.t. its target proportion.
+        # Ties are broken in favor of the shell with the most points left.
+        available = nb_selected_per_shell < nb_points_per_shell
+        deficit = (k + 1) * nb_points_per_shell / nb_points_total \
+            - nb_selected_per_shell
+        left = nb_points_per_shell - nb_selected_per_shell
+        candidates = np.lexsort((-left, -deficit))
+        shell = [s for s in candidates if available[s]][0]
+
+        # 2) Point of that shell with the lowest energy.
+        mask = remaining & (shell_idx == shell)
+        idx = np.flatnonzero(mask)
+        chosen = idx[np.argmin(energy[idx])]
+
+        order.append(chosen)
+        remaining[chosen] = False
+        nb_selected_per_shell[shell] += 1
+        energy += pair_energy[chosen]
+
+    order = np.asarray(order)
+    return bvecs[order], shell_idx[order]
 
 
 def _compute_nb_points_per_shell_from_idx(shell_idx):

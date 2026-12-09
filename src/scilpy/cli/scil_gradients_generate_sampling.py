@@ -9,6 +9,12 @@ flipped to maximize spread for eddy current correction, b0s are interleaved at
 equal spacing and the non-b0 samples are finally shuffled to minimize the total
 diffusion gradient amplitude over a few TR.
 
+With --incremental, the non-b0 samples are instead ordered so that the scheme
+is incremental: any truncation of the acquisition (e.g. an aborted scan) still
+gives a reasonably uniform coverage of the sampling domain, within each shell
+and globally, with shells interleaved proportionally to their number of
+samples. This cannot be combined with --duty, which shuffles the samples.
+
 -------------------------------------------------------------------------------
 Reference:
 [1] Emmanuel Caruyer, Christophe Lenglet, Guillermo Sapiro,
@@ -29,7 +35,8 @@ from scilpy.gradients.gen_gradient_sampling import (
     generate_gradient_sampling)
 from scilpy.gradients.optimize_gradient_sampling import (
     add_b0s_to_bvecs, compute_bvalue_lin_b, compute_bvalue_lin_q,
-    compute_min_duty_cycle_bruteforce, correct_b0s_philips, swap_sampling_eddy)
+    compute_min_duty_cycle_bruteforce, correct_b0s_philips, order_incremental,
+    swap_sampling_eddy)
 from scilpy.io.gradients import (
     save_gradient_sampling_fsl, save_gradient_sampling_mrtrix)
 from scilpy.version import version_string
@@ -51,10 +58,15 @@ def _build_arg_parser():
     p.add_argument('--eddy', action='store_true',
                    help='If set, we apply eddy optimization.\nB-vectors are '
                         'flipped to be well spread without symmetry.')
-    p.add_argument('--duty', action='store_true',
+    g = p.add_mutually_exclusive_group()
+    g.add_argument('--duty', action='store_true',
                    help='If set, we apply duty cycle optimization. '
                         '\nB-vectors are shuffled to reduce consecutive '
                         'colinearity in the samples. [%(default)s]')
+    g.add_argument('--incremental', action='store_true',
+                   help='If set, order the b-vectors so that any truncated '
+                        'part of the \nscheme (e.g. an aborted scan) keeps a '
+                        'reasonably uniform coverage.')
 
     g = p.add_argument_group("b0 acquisitions",
                              "Default if you add no option is to have a b0 "
@@ -130,6 +142,12 @@ def main():
     scipy_verbose = int(3 - logging.getLogger().getEffectiveLevel()//10)
     bvecs, shell_idx = generate_gradient_sampling(
         args.nb_samples_per_shell, verbose=scipy_verbose)
+
+    # Incremental ordering. Must be done before adding b0s. The eddy flips
+    # and b0 interleaving below both preserve this ordering.
+    if args.incremental:
+        logging.info("Ordering b-vectors incrementally.")
+        bvecs, shell_idx = order_incremental(bvecs, shell_idx)
 
     # eddy current optimization
     if args.eddy:

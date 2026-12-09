@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 import numpy as np
+import pytest
 
 from scilpy.gradients.gen_gradient_sampling import generate_gradient_sampling
 from scilpy.gradients.optimize_gradient_sampling import (
     add_b0s_to_bvecs, correct_b0s_philips, compute_bvalue_lin_b,
     compute_bvalue_lin_q, compute_min_duty_cycle_bruteforce,
-    compute_peak_power)
+    compute_peak_power, order_incremental)
 
 
 def test_swap_sampling_eddy():
@@ -93,3 +94,34 @@ def test_compute_bvalue_lin_b():
         bmin=0.0, bmax=10000, nb_of_b_inside=1, exclude_bmin=False)
     assert len(bvals) == 3
     assert bvals[1] == 5000
+
+
+def test_order_incremental():
+    np.random.seed(0)
+    nb_samples_per_shell = [10, 20]
+    bvecs, idx = generate_gradient_sampling(nb_samples_per_shell, 0)
+
+    new_bvecs, new_idx = order_incremental(bvecs, idx)
+
+    # Same set of (bvec, shell) pairs, only reordered.
+    old_rows = np.hstack([bvecs, idx[:, None]])
+    new_rows = np.hstack([new_bvecs, new_idx[:, None]])
+    assert np.allclose(old_rows[np.lexsort(old_rows.T)],
+                       new_rows[np.lexsort(new_rows.T)])
+
+    # Shells are interleaved proportionally: after k samples, shell s
+    # holds round(k * N_s / N) samples, to within one.
+    total = sum(nb_samples_per_shell)
+    for k in range(1, total + 1):
+        counts = np.bincount(new_idx[:k], minlength=2)
+        expected = k * np.asarray(nb_samples_per_shell) / total
+        assert np.all(np.abs(counts - expected) <= 1)
+
+    # Consecutive picks on a shell are never (anti)parallel neighbors:
+    # the first 2 picks on the large shell are far apart.
+    shell1 = new_bvecs[new_idx == 1]
+    assert np.abs(np.dot(shell1[0], shell1[1])) < 0.5
+
+    # b0s must not be present.
+    with pytest.raises(ValueError):
+        order_incremental(bvecs, np.where(idx == 0, -1, idx))

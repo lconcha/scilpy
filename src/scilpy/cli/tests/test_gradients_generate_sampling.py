@@ -24,3 +24,20 @@ def test_execution_others(script_runner, monkeypatch):
                              '--duty', '--b0_every', '25', '--b0_end',
                              '--bvals', '800', '1200'])
     assert ret.success
+
+
+def test_execution_incremental(script_runner, monkeypatch):
+    monkeypatch.chdir(os.path.expanduser(tmp_dir.name))
+    ret = script_runner.run(['scil_gradients_generate_sampling',
+                             '6', '12', 'encoding_incr', '--fsl', '--eddy',
+                             '--incremental', '--b0_every', '6',
+                             '--bvals', '1000', '2000'])
+    assert ret.success
+
+
+def test_incremental_and_duty_exclusive(script_runner, monkeypatch):
+    monkeypatch.chdir(os.path.expanduser(tmp_dir.name))
+    ret = script_runner.run(['scil_gradients_generate_sampling',
+                             '6', 'encoding_bad', '--fsl', '--duty',
+                             '--incremental', '--bvals', '1000'])
+    assert not ret.success
