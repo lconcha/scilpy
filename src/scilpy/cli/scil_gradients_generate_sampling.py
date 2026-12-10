@@ -19,6 +19,12 @@ The largest angular gap of each shell (the angle from the least-covered point
 of the sphere to its nearest direction; lower is better) is logged, as well as
 that of all shells pooled. Use --print_gaps to print it.
 
+Use --save_png and/or --save_html to also save a figure of the directions on
+concentric spheres (radius proportional to sqrt(b)), colored by order of
+acquisition, as out_basename.png / out_basename.html. The HTML file is
+interactive (rotate, hover for details, show the acquisition path) and
+self-contained: it needs no internet access to be viewed.
+
 -------------------------------------------------------------------------------
 Reference:
 [1] Emmanuel Caruyer, Christophe Lenglet, Guillermo Sapiro,
@@ -45,6 +51,8 @@ from scilpy.gradients.utils import compute_max_angular_gap
 from scilpy.io.gradients import (
     save_gradient_sampling_fsl, save_gradient_sampling_mrtrix)
 from scilpy.version import version_string
+from scilpy.viz.gradient_sampling import (
+    plot_gradient_sampling_png, save_gradient_sampling_html)
 
 
 def _build_arg_parser():
@@ -110,6 +118,12 @@ def _build_arg_parser():
     g1.add_argument('--mrtrix', action='store_true',
                     help='Save in MRtrix format (.b).')
 
+    g = p.add_argument_group('Figures')
+    g.add_argument('--save_png', action='store_true',
+                   help='Save a static figure as out_basename.png.')
+    g.add_argument('--save_html', action='store_true',
+                   help='Save an interactive figure as out_basename.html.')
+
     p.add_argument('--print_gaps', action='store_true',
                    help='Print the largest angular gap (degrees) of each '
                         'shell and of all \nshells pooled.')
@@ -133,7 +147,13 @@ def main():
     else:  # mrtrix
         out_filename = out_basename + '.b'
 
-    assert_outputs_exist(parser, args, out_filename)
+    out_figures = []
+    if args.save_png:
+        out_figures.append(out_basename + '.png')
+    if args.save_html:
+        out_figures.append(out_basename + '.html')
+
+    assert_outputs_exist(parser, args, out_filename, out_figures)
 
     nb_shells = len(args.nb_samples_per_shell)
     if args.bvals is not None:
@@ -216,6 +236,17 @@ def main():
         print(report)
     else:
         logging.info(report)
+
+    # Figures
+    if args.save_png:
+        logging.info("Saving figure {}.png".format(out_basename))
+        plot_gradient_sampling_png(bvecs, shell_idx, bvals,
+                                   out_basename + '.png')
+    if args.save_html:
+        logging.info("Saving figure {}.html".format(out_basename))
+        save_gradient_sampling_html(
+            bvecs, shell_idx, bvals, out_basename + '.html',
+            title=os.path.basename(out_basename))
 
     logging.info("Done. Saving in {}".format(out_filename))
 
