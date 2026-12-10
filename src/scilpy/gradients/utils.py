@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import numpy as np
+from scipy.spatial import ConvexHull, QhullError
 
 
 def random_uniform_on_sphere(nb_vectors):
@@ -40,6 +41,48 @@ def random_uniform_on_sphere(nb_vectors):
     bvecs[:, 2] = np.cos(theta)
 
     return bvecs
+
+
+def compute_max_angular_gap(bvecs):
+    """
+    Largest angular gap left by a set of gradient directions (also known as
+    the covering radius): the angle, in degrees, from the point of the sphere
+    that is farthest from any direction to its nearest direction. Lower is
+    better. Directions are antipodally symmetric (g and -g are equivalent).
+
+    Computed exactly: the convex hull of the directions and their antipodes
+    triangulates the sphere; each facet defines an empty spherical cap,
+    centered on the facet's outward normal, and the largest of these caps
+    gives the gap.
+
+    Parameters
+    ----------
+    bvecs: numpy.array of shape (N, 3)
+        Gradient directions (non-zero; they are normalized here).
+
+    Returns
+    -------
+    gap: float
+        The largest angular gap in degrees, between 0 and 90.
+    """
+    bvecs = np.asarray(bvecs, dtype=float).reshape(-1, 3)
+    norms = np.linalg.norm(bvecs, axis=1)
+    bvecs = bvecs[norms > 0] / norms[norms > 0, None]
+    if len(bvecs) == 0:
+        raise ValueError("No non-zero direction given.")
+
+    points = np.vstack([bvecs, -bvecs])
+    try:
+        hull = ConvexHull(points)
+    except QhullError:
+        # All directions lie in a single plane (e.g. 1 or 2 directions): the
+        # normal of that plane is 90 degrees away from all of them.
+        return 90.0
+
+    normals = hull.equations[:, :3]
+    # All 3 vertices of a facet are equidistant from its normal.
+    cos_angles = np.einsum('ij,ij->i', normals, points[hull.simplices[:, 0]])
+    return float(np.degrees(np.arccos(np.clip(cos_angles.min(), -1, 1))))
 
 
 def get_new_gtab_order(ref_gradient_table, dwi, bvals, bvecs):

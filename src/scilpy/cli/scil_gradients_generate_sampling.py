@@ -15,6 +15,10 @@ gives a reasonably uniform coverage of the sampling domain, within each shell
 and globally, with shells interleaved proportionally to their number of
 samples. This cannot be combined with --duty, which shuffles the samples.
 
+The largest angular gap of each shell (the angle from the least-covered point
+of the sphere to its nearest direction; lower is better) is logged, as well as
+that of all shells pooled. Use --print_gaps to print it.
+
 -------------------------------------------------------------------------------
 Reference:
 [1] Emmanuel Caruyer, Christophe Lenglet, Guillermo Sapiro,
@@ -37,6 +41,7 @@ from scilpy.gradients.optimize_gradient_sampling import (
     add_b0s_to_bvecs, compute_bvalue_lin_b, compute_bvalue_lin_q,
     compute_min_duty_cycle_bruteforce, correct_b0s_philips, order_incremental,
     swap_sampling_eddy)
+from scilpy.gradients.utils import compute_max_angular_gap
 from scilpy.io.gradients import (
     save_gradient_sampling_fsl, save_gradient_sampling_mrtrix)
 from scilpy.version import version_string
@@ -104,6 +109,10 @@ def _build_arg_parser():
                     help='Save in FSL format (.bvec/.bval).')
     g1.add_argument('--mrtrix', action='store_true',
                     help='Save in MRtrix format (.b).')
+
+    p.add_argument('--print_gaps', action='store_true',
+                   help='Print the largest angular gap (degrees) of each '
+                        'shell and of all \nshells pooled.')
 
     add_verbose_arg(p)
     add_overwrite_arg(p)
@@ -191,6 +200,22 @@ def main():
     if args.b0_philips and np.sum(shell_idx == -1) > 1:
         logging.info("Correcting b0 vectors for Philips")
         bvecs, shell_idx = correct_b0s_philips(bvecs, shell_idx)
+
+    # Largest angular gap, per shell and pooled.
+    gap_lines = []
+    dw_mask = shell_idx != -1
+    for shell in np.unique(shell_idx[dw_mask]):
+        m = shell_idx == shell
+        gap_lines.append('b={:g} ({} dirs): {:.1f} deg'.format(
+            bvals[shell], m.sum(), compute_max_angular_gap(bvecs[m])))
+    if nb_shells > 1:
+        gap_lines.append('All shells pooled ({} dirs): {:.1f} deg'.format(
+            dw_mask.sum(), compute_max_angular_gap(bvecs[dw_mask])))
+    report = 'Largest angular gap:\n  ' + '\n  '.join(gap_lines)
+    if args.print_gaps:
+        print(report)
+    else:
+        logging.info(report)
 
     logging.info("Done. Saving in {}".format(out_filename))
 

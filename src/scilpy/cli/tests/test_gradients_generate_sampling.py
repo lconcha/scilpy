@@ -31,6 +31,7 @@ def test_execution_incremental(script_runner, monkeypatch):
     ret = script_runner.run(['scil_gradients_generate_sampling',
                              '6', '12', 'encoding_incr', '--fsl', '--eddy',
                              '--incremental', '--b0_every', '6',
+                             '--print_gaps',
                              '--bvals', '1000', '2000'])
     assert ret.success
 

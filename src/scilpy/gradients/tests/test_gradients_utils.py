@@ -3,7 +3,7 @@ import numpy as np
 
 from scilpy.gradients.bvec_bval_tools import is_normalized_bvecs
 from scilpy.gradients.utils import random_uniform_on_sphere, \
-    get_new_gtab_order
+    get_new_gtab_order, compute_max_angular_gap
 
 
 def test_random_uniform_on_sphere():
@@ -42,3 +42,27 @@ def test_get_new_gtab_order():
 
     assert np.array_equal(bvecs[order, :], philips_table[:, 0:3])
     assert np.array_equal(bvals[order], philips_table[:, 3])
+
+
+def test_compute_max_angular_gap():
+    # 3 orthogonal axes: the farthest point is (1, 1, 1) / sqrt(3).
+    gap = compute_max_angular_gap(np.eye(3))
+    assert np.isclose(gap, np.degrees(np.arccos(1 / np.sqrt(3))))
+
+    # Antipodal symmetry: flipping signs changes nothing.
+    assert np.isclose(compute_max_angular_gap(-np.eye(3) * [1, -1, 1]), gap)
+
+    # 1 or 2 directions (coplanar): 90 degrees.
+    assert compute_max_angular_gap([[0, 0, 1]]) == 90.0
+    assert compute_max_angular_gap([[0, 0, 1], [1, 0, 0]]) == 90.0
+
+    # More directions never increase the gap; compare with brute force.
+    np.random.seed(0)
+    bvecs = random_uniform_on_sphere(30)
+    gaps = [compute_max_angular_gap(bvecs[:k]) for k in range(3, 31)]
+    assert np.all(np.diff(gaps) <= 1e-9)
+
+    grid = random_uniform_on_sphere(100000)
+    brute = np.degrees(np.arccos(np.abs(grid @ bvecs.T).max(axis=1).min()))
+    assert brute <= gaps[-1] + 1e-9
+    assert gaps[-1] - brute < 1.0
